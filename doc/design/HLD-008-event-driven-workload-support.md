@@ -6,7 +6,7 @@ SPDX-License-Identifier: MIT
 # HLD-008: Event-Driven Workload Support — High-Level Design
 
 **Date:** 2026-11-11
-**Status:** Draft (v5.4, 2026-11-26: cleaned up the poster and producer terms. v5.3, 2026-11-18: aligned terms with the formal documents and reflected the decision of the Project Leader (author). Review corrections: budget replenishment executor, D-22 row, admission Mermaid label, posting expression, $L_{post}$ reference poster configuration. v5.2, 2026-11-16 review reflected: §8.2 correction of the C and MIT measurement procedure (C registration scope, input control limits, MIT observation method, C comparison interval, `budget_used_us` display), §8.1 list indentation, D-22~D-24 reflected (§3, §7, §8.4, §8.5, §10). v5.1 — 2026-11-16 §8 application procedure reinforced: C and MIT measurement procedure, meaning of republication. v5 — P1 Event–Job contract alignment (Issue #53): one Event one Job, arrival-based deadline, common Event queue, DeadlineMonitor, application methodology rewritten) — based on the confirmation of D-01~D-24 in DDR-008 (Proposal). D-22 and D-24 were reflected in v5.2 in the §3 component table, the §7 decision table, and the §8.4 placement premises. D-23 is P2 and does not change the P1 mechanism
+**Status:** Draft (v5.5, 2026-12-04: corrected the CPU placement in the §1 context diagram and in the TimerMaster row of §5.1 (review on PR #75). v5.4, 2026-11-26: cleaned up the poster and producer terms. v5.3, 2026-11-18: aligned terms with the formal documents and reflected the decision of the Project Leader (author). Review corrections: budget replenishment executor, D-22 row, admission Mermaid label, posting expression, $L_{post}$ reference poster configuration. v5.2, 2026-11-16 review reflected: §8.2 correction of the C and MIT measurement procedure (C registration scope, input control limits, MIT observation method, C comparison interval, `budget_used_us` display), §8.1 list indentation, D-22~D-24 reflected (§3, §7, §8.4, §8.5, §10). v5.1 — 2026-11-16 §8 application procedure reinforced: C and MIT measurement procedure, meaning of republication. v5 — P1 Event–Job contract alignment (Issue #53): one Event one Job, arrival-based deadline, common Event queue, DeadlineMonitor, application methodology rewritten) — based on the confirmation of D-01~D-24 in DDR-008 (Proposal). D-22 and D-24 were reflected in v5.2 in the §3 component table, the §7 decision table, and the §8.4 placement premises. D-23 is P2 and does not change the P1 mechanism
 **Author:** Human + AI
 **Parent documents:** [REQ-008](REQ-008-event-driven-workload-support.md), [SRS-008](SRS-008-event-driven-workload-support.md), [DDR-008](DDR-008-event-driven-workload-support.md)
 **Related documents:** [P1 contract amendment agreement](P1-008-event-job-contract-amendment.md), [DDR-002](DDR-002-scheduling-architecture.md), [DDR-003](DDR-003-interface-protocol.md), [DDR-005](DDR-005-sched-ext-bpf-scheduler.md), [DDR-006](DDR-006-communication-architecture.md), [DDR-007](DDR-007-tt-cbs-integrated-scheduling.md), [DDR-011](DDR-011-runtime-table-update.md), [DDR-012](DDR-012-fault-management.md)
@@ -41,17 +41,19 @@ flowchart TB
   subgraph Master["Master node"]
     O["TIMPANI-O C++ SchedInfoService GlobalScheduler PublicationCoordinator FaultClient"]
   end
-  subgraph Node["Worker node (Isolated CPUs)"]
-    N["TIMPANI-N daemon C++ TableApplier TaskRegistry TimerMaster DeadlineMonitor Replenisher FaultMonitor EventSourceMonitor JobTraceCollector NodeClient"]
-    B["scx_timpani sched_ext BPF execution interval FSM per-CPU L2 DSQ CBS budget TT protection"]
+  subgraph Node["Worker node"]
+    subgraph NonIso["Non-isolated CPUs"]
+      N["TIMPANI-N daemon C++ TableApplier TaskRegistry TimerMaster DeadlineMonitor Replenisher FaultMonitor EventSourceMonitor JobTraceCollector NodeClient"]
+    end
+    B["scx_timpani sched_ext BPF (kernel) execution interval FSM per-CPU L2 DSQ CBS budget TT protection"]
     SHM[("SHM timpani_ttsched v2 slots and Event queue")]
     subgraph App["L2 application container"]
       AD["Input adapter (middleware callback, socket reader ...)"]
-      W["L2 worker thread comm = task_id"]
+      W["L2 worker thread comm = task_id (isolated CPU)"]
       LIB["libttsched v2 post wait done"]
     end
     subgraph TT["L1 application"]
-      T1["TT thread + libttsched"]
+      T1["TT thread + libttsched (isolated CPU)"]
     end
   end
   VF["Verification framework"]
@@ -63,13 +65,15 @@ flowchart TB
   N -- "BPF maps task_meta cbs tt_table" --> B
   B -- "fault_ringbuf and job_trace_rb" --> N
   N -- "slot activation counters futex wake" --> SHM
-  DM2["DeadlineMonitor"] -- "scan all records MISSED by CAS" --> SHM
+  N -- "DeadlineMonitor scan all records MISSED by CAS" --> SHM
   AD -- "ttsched_evt_post inline payload" --> LIB
   LIB -- "Event queue record ring counters" --> SHM
   W -- "ttsched_evt_wait and ttsched_evt_done" --> LIB
   T1 -- "ttsched_wait_next_period" --> SHM
   N -- "job records counters histograms" --> VF
 ```
+
+CPU placement: only the registered L1 TT threads and L2 worker threads run on isolated CPUs. The TIMPANI-N daemon is not placed on isolated CPUs. Its threads are not pinned and run on the non-isolated CPUs of the node (§5.1). `scx_timpani` runs in the kernel and the SHM object is memory, so neither belongs to a CPU set. The other threads of an application follow the cpuset of its container (§5.3).
 
 Boundary principle (D-01): no TIMPANI component outside the `L2 application container` knows the middleware type of the input adapter. Middleware code exists only in the sample app area (`examples/`). What the worker passes to `libttsched` is only the Event identifier, arrival time, deadline, and inline payload.
 
@@ -589,7 +593,7 @@ On restart, the new daemon first sets `magic` to 0 and changes all slots to NONE
 
 | Thread | Policy/priority | CPU | RT path | Change |
 |:--|:--|:--|:-:|:--|
-| TimerMaster per-CPU | SCHED_FIFO 99 | Each isolated CPU (unpinned, current) | ● | SHM v2 slot activation and closing |
+| TimerMaster per-CPU | SCHED_FIFO 99 | Non-Isolated (unpinned, current). One thread per isolated CPU, for the slot table of that CPU | ● | SHM v2 slot activation and closing |
 | **DeadlineMonitor** | SCHED_FIFO 97 (candidate, to be fixed in PoC, below Replenisher 98) | Non-Isolated | ● | New |
 | Replenisher | SCHED_FIFO 98 (TM−1; default, to be fixed in PoC, DDR-007 §11) | Non-Isolated | ● | Maintained (separate thread, F-12) |
 | (alternative) kicker per-CPU | SCHED_FIFO 97 | Pinned to each isolated CPU | ● | When D-07 option 2 |
