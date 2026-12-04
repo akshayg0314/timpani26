@@ -16,7 +16,7 @@ TaskRegistry::~TaskRegistry() {
 }
 
 void TaskRegistry::scan_cgroups() {
-    std::string base_dir = "/sys/fs/cgroup/";
+    const std::string& base_dir = cgroup_base_dir_;
     if (!std::filesystem::exists(base_dir)) return;
 
     for (const auto& entry : std::filesystem::directory_iterator(base_dir)) {
@@ -32,7 +32,8 @@ void TaskRegistry::scan_cgroups() {
 
         int pid;
         while (ifs >> pid) {
-            std::string task_dir = "/proc/" + std::to_string(pid) + "/task";
+            std::string task_dir =
+                (std::filesystem::path(proc_base_dir_) / std::to_string(pid) / "task").string();
             if (!std::filesystem::exists(task_dir)) continue;
 
             for (const auto& tid_entry : std::filesystem::directory_iterator(task_dir)) {

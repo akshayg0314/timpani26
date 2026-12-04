@@ -148,6 +148,9 @@ if(CONFIG_TRACE_BPF AND CONFIG_TRACE_BPF_EVENT)
     set(TIMPANI_ENABLE_GPDATA ON)
 endif()
 
+option(BUILD_TESTS "Build unit tests" OFF)
+
+if(CONFIG_TRACE_BPF OR NOT BUILD_TESTS)
 # GRPC / Protobuf definitions for node_control.proto
 set(TIMPANI_O_PROTO_DIR "${CMAKE_SOURCE_DIR}/../timpani-o/proto")
 find_package(gRPC QUIET)
@@ -410,6 +413,13 @@ endif()
     # Configuration file
     install(FILES ${CMAKE_SOURCE_DIR}/timpani-n.conf
         DESTINATION /etc/timpani)
+endif()
+
+# Unit tests (timpani-n/test)
+if(BUILD_TESTS)
+    enable_testing()
+    add_subdirectory(test)
+endif()
 
     # ============================================================================
     # CPack Configuration
