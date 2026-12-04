@@ -8,8 +8,13 @@
 
 This document describes the development workflow, CI/CD pipeline, static
 analysis, testing, and best practices for contributing to the TIMPANI project.
-The pipeline currently covers the C/C++ components (`timpani-o`, `libtrpc`,
-`sample-apps`). Coding rules are in [coding-rule.md](../contribution/coding-rule.md).
+The pipeline validates the C/C++ components (`timpani-o`, `sample-apps`), the
+`examples/` programs, the `scripts/` folder (C/C++ helper scripts in
+`scripts/cpp/` and the Python, shell and YAML files in the rest of `scripts/`),
+the documentation (Markdown) and the GitHub workflow files. Coding rules are in
+[coding-rule.md](../contribution/coding-rule.md).
+`libtrpc/` is no longer used by any component; it stays in the repository but
+is not built, tested or linted by the pipeline.
 
 ---
 
@@ -74,7 +79,7 @@ and on every push to `develop_1.0` and `main`.
 
 The CI checks are:
 
-- build of `timpani-o`, `libtrpc` and `sample-apps` (amd64 and arm64)
+- build of `timpani-o`, `sample-apps` and `examples/someip` (amd64 and arm64)
 - unit tests (GoogleTest, run through CTest)
 - AddressSanitizer / UndefinedBehaviorSanitizer test run
 - code coverage report (gcovr / lcov)
@@ -82,6 +87,7 @@ The CI checks are:
 - cppcheck (static analysis)
 - markdownlint (documentation, report only)
 - actionlint (workflow files)
+- Python byte-compile, shell syntax check, YAML parse and pytest for `scripts/`
 
 ### CI pipeline layout
 
@@ -92,8 +98,9 @@ run (`workflow_dispatch`) runs everything.
 | Changed path | Workflow | What it does |
 |:--|:--|:--|
 | `timpani-o/` | `run-timpani-o-ci.yml` | build + `ctest` (amd64, arm64), ASan/UBSan, gcovr coverage, image build check |
-| `libtrpc/`, `sample-apps/` | `run-native-libs-ci.yml` | CMake build (amd64, arm64) |
+| `sample-apps/`, `examples/` | `run-native-libs-ci.yml` | CMake build of `sample-apps` and `examples/someip` (amd64, arm64) |
 | any C/C++ | `run-cpp-lint.yml` | clang-format (changed lines only), cppcheck |
+| `scripts/**` | `run-python-ci.yml` | `compileall` of the Python scripts, `bash -n` of the shell scripts, YAML parse, pytest (`scripts/tests`) |
 | `**/*.md` | `run-doc.yml` | markdownlint (report only, uploaded as an artifact) |
 | `.github/workflows/` | `run-validate.yml` | actionlint (syntax, job graph, expressions, action inputs, shellcheck) |
 
@@ -118,9 +125,9 @@ docker run --rm -v "$PWD":/repo -w /repo rhysd/actionlint:1.7.12
 
 | Folder | Content |
 |:--|:--|
-| `scripts/cpp/` | C/C++ CI scripts used by the timpani-o, native libs, lint and package workflows |
+| `scripts/cpp/` | C/C++ CI scripts used by the timpani-o, native components, lint and package workflows |
 | `scripts/rust/` | Rust helper scripts, retained for the Rust code (see [Rust Code](#rust-code)). Not run in CI. |
-| `scripts/` | Development helpers that are not part of CI (`mock_pullpiri*`, `verify_pipeline.sh`, ...) |
+| `scripts/` (rest) | Python (`mock_pullpiri*.py`, generated protobuf stubs, `tests/`), shell (`*.sh`) and YAML files. Checked by `run-python-ci.yml`. |
 
 ### Running the C/C++ checks locally
 
@@ -129,11 +136,20 @@ locally (Ubuntu 22.04 or newer):
 
 ```bash
 scripts/cpp/installdeps.sh timpani-o lint   # groups: timpani-o, libs, lint, all
-scripts/cpp/build.sh timpani-o              # also: libtrpc, sample-apps
+scripts/cpp/build.sh timpani-o              # also: sample-apps, examples-someip
 scripts/cpp/test.sh timpani-o               # ctest + JUnit XML in dist/tests
 scripts/cpp/coverage.sh                     # gcovr reports in dist/coverage/timpani-o
 BASE_REF=origin/develop_1.0 scripts/cpp/fmt_check.sh
 scripts/cpp/static_check.sh                 # cppcheck
+```
+
+The `scripts/` checks (Python, shell, YAML) run the same way locally:
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -r scripts/requirements.txt
+.venv/bin/python -m compileall -q scripts
+find scripts -name '*.sh' -not -path 'scripts/rust/*' -exec bash -n {} \;
+.venv/bin/python -m pytest scripts/tests -v
 ```
 
 Useful environment variables: `BUILD_TYPE`, `SANITIZE=address,undefined`,
@@ -159,8 +175,8 @@ git push origin v2026.08.0
 
 `release.yml` steps:
 
-1. CI gates: timpani-o CI, native libs CI, C/C++ lint, docs lint and workflow
-   YAML validation.
+1. CI gates: timpani-o CI, native components CI, C/C++ lint, scripts (Python)
+   CI, docs lint and workflow YAML validation.
 2. `package` (`run-package.yml`, `scripts/cpp/package.sh`): release build of
    timpani-o for amd64 and arm64 as
    `timpani-o-<VERSION>-linux-<arch>.tar.gz` plus SHA-256 files. It runs in
@@ -189,9 +205,9 @@ a GitHub pre-release and pushes the container image tagged with `dev-latest`.
 
 Formatting follows the repository `.clang-format`. The CI gate
 (`scripts/cpp/fmt_check.sh`) only checks the lines you changed relative to the
-base branch, so untouched code is not flagged. `timpani-o` and `sample-apps`
-are checked; `libtrpc` and `libbpf` follow the kernel style (see
-`.editorconfig`) and are excluded.
+base branch, so untouched code is not flagged. `timpani-o`, `sample-apps` and
+`examples` are checked; `libbpf` follows the kernel style (see
+`.editorconfig`) and is excluded.
 
 ```bash
 scripts/cpp/installdeps.sh lint
@@ -206,8 +222,8 @@ fails when `FMT_STRICT=1`.
 
 ### [cppcheck](https://cppcheck.sourceforge.io/)
 
-`scripts/cpp/static_check.sh` analyzes `timpani-o/src`, `libtrpc/src` and
-`sample-apps/src` with `--enable=warning,performance,portability` and the
+`scripts/cpp/static_check.sh` analyzes `timpani-o/src`, `sample-apps/src` and
+`examples/someip` with `--enable=warning,performance,portability` and the
 C++17 standard. The gate fails on findings of severity `error` only; warnings
 are listed in the report. Set `CPPCHECK_STRICT=1` to fail on any finding.
 
@@ -249,6 +265,12 @@ BUILD_DIR=dist/build/timpani-o-san scripts/cpp/test.sh timpani-o
 
 Add or update focused tests for every new behavior.
 
+### Integration Tests
+
+**TBD.** The integration test procedure and its CI job are not defined yet.
+This section is kept as a placeholder for them and will be filled in once the
+approach is agreed.
+
 ### Code Coverage
 
 Coverage is measured with [gcovr](https://gcovr.com/) (lcov-compatible
@@ -284,7 +306,8 @@ agreed.
 ## Rust Code
 
 The Rust implementation (`timpani_rust/`) and its helper scripts
-(`scripts/rust/`) are kept in the repository, but Rust is not in scope for the
+(`scripts/rust/`) are kept in the repository for backward compatibility with
+the related folders, but Rust is not in scope for the
 `develop_1.0` pipeline. No workflow calls the Rust scripts, so none of the Rust tools (rustfmt, clippy, cargo audit,
 cargo deny, cargo tarpaulin) is required to contribute to the C/C++ components.
 

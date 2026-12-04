@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: Copyright 2026 LG Electronics Inc.
 # SPDX-License-Identifier: MIT
 #
-# clang-format check for the C/C++ sources (timpani-o, sample-apps).
+# clang-format check for the C/C++ sources (timpani-o, sample-apps, examples).
 #
 # The existing code base is not fully clang-format clean, so the check is
 # incremental:
@@ -12,7 +12,7 @@
 #   * BASE_REF unset -> the whole tree is scanned and reported, but the script
 #                       does not fail unless FMT_STRICT=1.
 #
-# libtrpc and libbpf follow the kernel style (see .editorconfig) and are not
+# libbpf follows the kernel style (see .editorconfig) and is not
 # part of this check.
 set -euo pipefail
 
@@ -27,7 +27,7 @@ mkdir -p "$REPORT_DIR"
 
 git config --global --add safe.directory "$PROJECT_ROOT" || true
 
-ROOTS=(timpani-o sample-apps)
+ROOTS=(timpani-o sample-apps examples)
 EXTENSIONS="c,cpp,h,hpp"
 
 # Tracked C/C++ files that are subject to the check.
