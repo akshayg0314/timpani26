@@ -6,7 +6,7 @@ SPDX-License-Identifier: MIT
 # HLD-008: Event-Driven Workload Support — 상위 설계 (High-Level Design)
 
 **날짜:** 2026-11-11
-**상태:** Draft (v5.4, 2026-11-26 게시자·생산자 용어를 정리했다. v5.3, 2026-11-18 용어를 정식 문서와 맞추고 Project Leader(작성자)의 결정을 반영했다. 리뷰 정정: 예산 보충 실행 주체, D-22 행, 수용 판정 Mermaid 라벨, 게시 표현, $L_{post}$ 기준 게시자 구성. v5.2, 2026-11-16 리뷰 반영: §8.2 C·MIT 측정 절차 정정(C 등록 범위, 입력 제어 한계, MIT 관측 방법, C 대조 구간, `budget_used_us` 표시), §8.1 목록 들여쓰기, D-22~D-24 반영(§3, §7, §8.4, §8.5, §10). v5.1 — 2026-11-16 §8 적용 절차 보강: C·MIT 측정 절차, 재게시 의미. v5 — P1 Event–Job 계약 정렬(Issue #53): 한 Event 한 Job, 도달 기준 마감, 공통 Event 큐, DeadlineMonitor, 적용 방법론 재작성) — DDR-008(Proposal)의 D-01~D-24 확정을 전제로 함. D-22와 D-24는 v5.2에서 §3 컴포넌트 표, §7 결정 표, §8.4 배치 전제에 반영했다. D-23은 P2이며 P1 메커니즘을 바꾸지 않는다
+**상태:** Draft (v5.5, 2026-12-04 §1 컨텍스트 그림과 §5.1 TimerMaster 행의 CPU 배치를 바로잡았다(PR #75 리뷰). v5.4, 2026-11-26 게시자·생산자 용어를 정리했다. v5.3, 2026-11-18 용어를 정식 문서와 맞추고 Project Leader(작성자)의 결정을 반영했다. 리뷰 정정: 예산 보충 실행 주체, D-22 행, 수용 판정 Mermaid 라벨, 게시 표현, $L_{post}$ 기준 게시자 구성. v5.2, 2026-11-16 리뷰 반영: §8.2 C·MIT 측정 절차 정정(C 등록 범위, 입력 제어 한계, MIT 관측 방법, C 대조 구간, `budget_used_us` 표시), §8.1 목록 들여쓰기, D-22~D-24 반영(§3, §7, §8.4, §8.5, §10). v5.1 — 2026-11-16 §8 적용 절차 보강: C·MIT 측정 절차, 재게시 의미. v5 — P1 Event–Job 계약 정렬(Issue #53): 한 Event 한 Job, 도달 기준 마감, 공통 Event 큐, DeadlineMonitor, 적용 방법론 재작성) — DDR-008(Proposal)의 D-01~D-24 확정을 전제로 함. D-22와 D-24는 v5.2에서 §3 컴포넌트 표, §7 결정 표, §8.4 배치 전제에 반영했다. D-23은 P2이며 P1 메커니즘을 바꾸지 않는다
 **작성:** Human + AI
 **상위 문서:** [REQ-008](REQ-008-event-driven-workload-support.md), [SRS-008](SRS-008-event-driven-workload-support.md), [DDR-008](DDR-008-event-driven-workload-support.md)
 **관련 문서:** [P1 계약 보강 합의](P1-008-event-job-contract-amendment.md), [DDR-002](DDR-002-scheduling-architecture.md), [DDR-003](DDR-003-interface-protocol.md), [DDR-005](DDR-005-sched-ext-bpf-scheduler.md), [DDR-006](DDR-006-communication-architecture.md), [DDR-007](DDR-007-tt-cbs-integrated-scheduling.md), [DDR-011](DDR-011-runtime-table-update.md), [DDR-012](DDR-012-fault-management.md)
@@ -41,17 +41,19 @@ flowchart TB
   subgraph Master["Master node"]
     O["TIMPANI-O C++ SchedInfoService GlobalScheduler PublicationCoordinator FaultClient"]
   end
-  subgraph Node["Worker node (Isolated CPUs)"]
-    N["TIMPANI-N daemon C++ TableApplier TaskRegistry TimerMaster DeadlineMonitor Replenisher FaultMonitor EventSourceMonitor JobTraceCollector NodeClient"]
-    B["scx_timpani sched_ext BPF execution interval FSM per-CPU L2 DSQ CBS budget TT protection"]
+  subgraph Node["Worker node"]
+    subgraph NonIso["Non-isolated CPUs"]
+      N["TIMPANI-N daemon C++ TableApplier TaskRegistry TimerMaster DeadlineMonitor Replenisher FaultMonitor EventSourceMonitor JobTraceCollector NodeClient"]
+    end
+    B["scx_timpani sched_ext BPF (kernel) execution interval FSM per-CPU L2 DSQ CBS budget TT protection"]
     SHM[("SHM timpani_ttsched v2 slots and Event queue")]
     subgraph App["L2 application container"]
       AD["Input adapter (middleware callback, socket reader ...)"]
-      W["L2 worker thread comm = task_id"]
+      W["L2 worker thread comm = task_id (isolated CPU)"]
       LIB["libttsched v2 post wait done"]
     end
     subgraph TT["L1 application"]
-      T1["TT thread + libttsched"]
+      T1["TT thread + libttsched (isolated CPU)"]
     end
   end
   VF["Verification framework"]
@@ -63,13 +65,15 @@ flowchart TB
   N -- "BPF maps task_meta cbs tt_table" --> B
   B -- "fault_ringbuf and job_trace_rb" --> N
   N -- "slot activation counters futex wake" --> SHM
-  DM2["DeadlineMonitor"] -- "scan all records MISSED by CAS" --> SHM
+  N -- "DeadlineMonitor scan all records MISSED by CAS" --> SHM
   AD -- "ttsched_evt_post inline payload" --> LIB
   LIB -- "Event queue record ring counters" --> SHM
   W -- "ttsched_evt_wait and ttsched_evt_done" --> LIB
   T1 -- "ttsched_wait_next_period" --> SHM
   N -- "job records counters histograms" --> VF
 ```
+
+CPU 배치: Isolated CPU에서 실행되는 것은 등록된 L1 TT 스레드와 L2 워커 스레드뿐이다. TIMPANI-N 데몬은 Isolated CPU에 배치되지 않는다. 데몬의 스레드는 고정되지 않으며 노드의 Non-Isolated CPU에서 실행된다(§5.1). `scx_timpani`는 커널에서 실행되고 SHM 객체는 메모리이므로, 둘 다 CPU 집합에 속하지 않는다. 애플리케이션의 나머지 스레드는 컨테이너의 cpuset 설정을 따른다(§5.3).
 
 경계 원칙(D-01): `L2 application container` 밖의 어떤 TIMPANI 컴포넌트도 입력 어댑터의 미들웨어 타입을 알지 못한다. 미들웨어 코드는 샘플 앱 영역(`examples/`)에만 존재한다. 워커가 `libttsched`에 넘기는 것은 Event 식별자, 도달 시각, 마감, 인라인 payload뿐이다.
 
@@ -589,7 +593,7 @@ sequenceDiagram
 
 | 스레드 | 정책/우선순위 | CPU | RT 경로 | 변경 |
 |:--|:--|:--|:-:|:--|
-| TimerMaster per-CPU | SCHED_FIFO 99 | 각 Isolated CPU(미고정, 현행) | ● | SHM v2 슬롯 활성화·닫기 |
+| TimerMaster per-CPU | SCHED_FIFO 99 | Non-Isolated(미고정, 현행). Isolated CPU마다 스레드 하나가 그 CPU의 슬롯 테이블을 담당 | ● | SHM v2 슬롯 활성화·닫기 |
 | **DeadlineMonitor** | SCHED_FIFO 97 (후보, PoC에서 확정, Replenisher 98 아래) | Non-Isolated | ● | 신규 |
 | Replenisher | SCHED_FIFO 98 (TM−1; 기본값이며 PoC에서 확정, DDR-007 §11) | Non-Isolated | ● | 유지(별도 스레드, F-12) |
 | (대체) kicker per-CPU | SCHED_FIFO 97 | 각 Isolated CPU 고정 | ● | D-07 2안 시 |
