@@ -4,9 +4,10 @@ name: CI Dispatcher
 # changed and only runs the matching reusable workflows:
 #
 #   timpani-o/      -> run-timpani-o-ci.yml    (C++ orchestrator)
-#   libtrpc/,
-#   sample-apps/    -> run-native-libs-ci.yml  (C libraries / workloads)
+#   sample-apps/,
+#   examples/       -> run-native-libs-ci.yml  (C workloads / examples)
 #   any C/C++       -> run-cpp-lint.yml        (clang-format + cppcheck)
+#   scripts/**      -> run-python-ci.yml       (Python, shell, YAML, pytest)
 #   **/*.md         -> run-doc.yml
 #   workflows       -> run-validate.yml
 #
@@ -34,8 +35,9 @@ jobs:
     timeout-minutes: 15
     outputs:
       timpani_o_changed: ${{ steps.filter.outputs.timpani_o }}      # timpani-o (C++)
-      native_libs_changed: ${{ steps.filter.outputs.native_libs }}  # libtrpc, sample-apps (C)
+      native_libs_changed: ${{ steps.filter.outputs.native_libs }}  # sample-apps, examples
       cpp_changed: ${{ steps.filter.outputs.cpp }}                  # any C/C++ source
+      python_changed: ${{ steps.filter.outputs.python }}            # scripts/ (Python, shell, YAML)
       doc_changed: ${{ steps.filter.outputs.docs }}                 # Markdown docs
       yaml_changed: ${{ steps.filter.outputs.yaml }}                # GitHub workflow YAMLs
     steps:
@@ -53,18 +55,21 @@ jobs:
               - 'scripts/cpp/**'
               - '.github/workflows/run-timpani-o-ci.yml'
             native_libs:
-              - 'libtrpc/**'
               - 'sample-apps/**'
+              - 'examples/**'
               - 'VERSION'
               - 'scripts/cpp/**'
               - '.github/workflows/run-native-libs-ci.yml'
             cpp:
               - 'timpani-o/**'
-              - 'libtrpc/**'
               - 'sample-apps/**'
+              - 'examples/**'
               - '.clang-format'
               - 'scripts/cpp/**'
               - '.github/workflows/run-cpp-lint.yml'
+            python:
+              - 'scripts/**'
+              - '.github/workflows/run-python-ci.yml'
             docs:
               - '**/*.md'
             yaml:
@@ -76,7 +81,7 @@ jobs:
     if: needs.detect-changes.outputs.timpani_o_changed == 'true' || github.event_name == 'workflow_dispatch'
     uses: ./.github/workflows/run-timpani-o-ci.yml
 
-  #  Job 4: libtrpc + sample-apps (C)
+  #  Job 4: sample-apps + examples (C/C++)
   run-native-libs-ci:
     needs: detect-changes
     if: needs.detect-changes.outputs.native_libs_changed == 'true' || github.event_name == 'workflow_dispatch'
@@ -88,19 +93,25 @@ jobs:
     if: needs.detect-changes.outputs.cpp_changed == 'true' || github.event_name == 'workflow_dispatch'
     uses: ./.github/workflows/run-cpp-lint.yml
 
-  #  Job 6: Run markdown/documentation linter if docs changed
+  #  Job 6: Python, shell and YAML checks of scripts/
+  run-python-ci:
+    needs: detect-changes
+    if: needs.detect-changes.outputs.python_changed == 'true' || github.event_name == 'workflow_dispatch'
+    uses: ./.github/workflows/run-python-ci.yml
+
+  #  Job 7: Run markdown/documentation linter if docs changed
   run-doc-lint:
     needs: detect-changes
     if: needs.detect-changes.outputs.doc_changed == 'true' || github.event_name == 'workflow_dispatch'
     uses: ./.github/workflows/run-doc.yml
 
-  #  Job 7: Validate GitHub YAML workflows (lint schema or check logic)
+  #  Job 8: Validate GitHub YAML workflows (lint schema or check logic)
   run-yaml-validation:
     needs: detect-changes
     if: needs.detect-changes.outputs.yaml_changed == 'true' || github.event_name == 'workflow_dispatch'
     uses: ./.github/workflows/run-validate.yml
 
-  #  Job 8: Always run last. Fails if any triggered job failed or was
+  #  Job 9: Always run last. Fails if any triggered job failed or was
   #  cancelled; skipped jobs (nothing changed) are fine. detect-changes is
   #  included so that a failed change detection (which skips every other job)
   #  cannot produce a green summary. Use this job as the single required
@@ -115,6 +126,7 @@ jobs:
       - run-timpani-o-ci
       - run-native-libs-ci
       - run-cpp-lint
+      - run-python-ci
       - run-doc-lint
       - run-yaml-validation
     steps:

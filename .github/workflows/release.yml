@@ -33,6 +33,9 @@ jobs:
   run-cpp-lint:
     uses: ./.github/workflows/run-cpp-lint.yml
 
+  run-python-ci:
+    uses: ./.github/workflows/run-python-ci.yml
+
   run-doc-lint:
     uses: ./.github/workflows/run-doc.yml
 
@@ -53,6 +56,7 @@ jobs:
       - run-timpani-o-ci
       - run-native-libs-ci
       - run-cpp-lint
+      - run-python-ci
       - run-doc-lint
       - run-yaml-validation
       - package

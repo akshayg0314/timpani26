@@ -1,0 +1,60 @@
+name: Python and scripts CI
+
+# Reusable CI for everything under scripts/ that is not C/C++ or Rust:
+#   - Python: byte-compile all *.py, run the pytest suite (scripts/tests)
+#   - Shell : bash -n syntax check of all *.sh (scripts/rust is excluded)
+#   - YAML  : parse all *.yaml / *.yml files under scripts/
+# scripts/cpp is covered by the C/C++ workflows; scripts/rust is not run.
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  scripts:
+    name: Python, shell and YAML checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Install Python dependencies
+        run: python -m pip install -r scripts/requirements.txt
+
+      - name: Byte-compile Python scripts
+        run: python -m compileall -q scripts
+
+      - name: Shell syntax check
+        run: |
+          status=0
+          while IFS= read -r f; do
+            bash -n "$f" || status=1
+          done < <(find scripts -name '*.sh' -not -path 'scripts/rust/*' | sort)
+          exit "$status"
+
+      - name: Parse YAML files
+        run: |
+          python - <<'EOF'
+          import pathlib, sys, yaml
+          failed = False
+          for p in sorted(pathlib.Path("scripts").rglob("*.y*ml")):
+              if p.suffix not in (".yaml", ".yml"):
+                  continue
+              try:
+                  list(yaml.safe_load_all(p.read_text()))
+              except yaml.YAMLError as e:
+                  print(f"::error file={p}::{e}")
+                  failed = True
+          sys.exit(1 if failed else 0)
+          EOF
+
+      - name: Run pytest
+        run: python -m pytest scripts/tests -v
