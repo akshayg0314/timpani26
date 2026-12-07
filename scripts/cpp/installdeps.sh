@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: MIT
 #
 # Install the system packages needed to build / test / lint the C/C++
-# components (timpani-o, libtrpc, sample-apps).
+# components (timpani-o, sample-apps, examples).
 #
 # Usage: installdeps.sh [timpani-o|libs|lint|all]...
 #   Several groups may be given. Default: all.

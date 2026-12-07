@@ -1,7 +1,8 @@
-name: Native libraries CI (libtrpc, sample-apps)
+name: Native components CI (sample-apps, examples)
 
-# Reusable CI for the C components: libtrpc (D-Bus RPC library) and the
-# sample-apps workloads / libttsched.
+# Reusable CI for the native components: the sample-apps workloads /
+# libttsched and the examples (examples/someip). libtrpc is no longer used
+# and is not built here; its sources stay in the repository.
 on:
   workflow_call:
   workflow_dispatch:
@@ -17,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        component: [libtrpc, sample-apps]
+        component: [sample-apps, examples-someip]
         include:
           - arch: amd64
             runner: ubuntu-24.04
