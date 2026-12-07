@@ -17,7 +17,7 @@ FINDINGS="$REPORT_DIR/cppcheck_findings.txt"
 SUMMARY="$REPORT_DIR/cppcheck_summary.md"
 mkdir -p "$REPORT_DIR"
 
-TARGETS=(timpani-o/src libtrpc/src sample-apps/src)
+TARGETS=(timpani-o/src sample-apps/src examples/someip)
 
 cppcheck \
   --enable=warning,performance,portability \
@@ -25,7 +25,8 @@ cppcheck \
   --inline-suppr \
   --suppress=missingIncludeSystem \
   --suppress=unmatchedSuppression \
-  -I timpani-o/src -I libtrpc/src -I sample-apps/src \
+  -I timpani-o/src -I sample-apps/src \
+  -I examples/someip/include -I examples/someip/mock_include \
   -j "$(nproc)" \
   --quiet \
   --template='{file}:{line}:{severity}:{id}:{message}' \

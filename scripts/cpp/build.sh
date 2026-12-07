@@ -4,7 +4,7 @@
 #
 # Configure and build one C/C++ component with CMake and write a summary.
 #
-# Usage: build.sh <timpani-o|libtrpc|sample-apps>
+# Usage: build.sh <timpani-o|sample-apps|examples-someip>
 #
 # Environment (all optional):
 #   BUILD_DIR          Build directory     (default: dist/build/<component>)
@@ -15,7 +15,7 @@
 #   EXTRA_CMAKE_ARGS   Extra arguments appended to the cmake configure step
 set -euo pipefail
 
-COMPONENT="${1:?usage: build.sh <timpani-o|libtrpc|sample-apps>}"
+COMPONENT="${1:?usage: build.sh <timpani-o|sample-apps|examples-someip>}"
 
 PROJECT_ROOT="${GITHUB_WORKSPACE:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
 cd "$PROJECT_ROOT"
@@ -30,11 +30,17 @@ mkdir -p "$REPORT_DIR" "$BUILD_DIR"
 cmake_args=(-DCMAKE_BUILD_TYPE="$BUILD_TYPE")
 c_flags=""
 
+# Directory that holds the top-level CMakeLists.txt of the component.
+SOURCE_DIR="$COMPONENT"
+
 case "$COMPONENT" in
   timpani-o)
     cmake_args+=(-DBUILD_TESTS="${BUILD_TESTS:-ON}")
     ;;
-  libtrpc | sample-apps)
+  sample-apps)
+    ;;
+  examples-someip)
+    SOURCE_DIR="examples/someip"
     ;;
   *)
     echo "Unknown component: $COMPONENT" >&2
@@ -64,7 +70,7 @@ git config --global --add safe.directory "$PROJECT_ROOT" || true
 echo "Configuring $COMPONENT (${BUILD_TYPE}) ..." | tee "$LOG_FILE"
 # pipefail (set above) makes each pipeline fail when cmake fails.
 status="FAILED"
-if cmake -S "$COMPONENT" -B "$BUILD_DIR" "${cmake_args[@]}" 2>&1 | tee -a "$LOG_FILE" &&
+if cmake -S "$SOURCE_DIR" -B "$BUILD_DIR" "${cmake_args[@]}" 2>&1 | tee -a "$LOG_FILE" &&
    cmake --build "$BUILD_DIR" --parallel "$(nproc)" 2>&1 | tee -a "$LOG_FILE"; then
   status="succeeded"
 fi

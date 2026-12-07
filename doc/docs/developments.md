@@ -6,7 +6,15 @@
 
 # TIMPANI Development Guide
 
-This document describes the development workflow, testing, static analysis, and best practices for contributing to the TIMPANI project.
+This document describes the development workflow, CI/CD pipeline, static
+analysis, testing, and best practices for contributing to the TIMPANI project.
+The pipeline validates the C/C++ components (`timpani-o`, `sample-apps`), the
+`examples/` programs, the `scripts/` folder (C/C++ helper scripts in
+`scripts/cpp/` and the Python, shell and YAML files in the rest of `scripts/`),
+the documentation (Markdown) and the GitHub workflow files. Coding rules are in
+[coding-rule.md](../contribution/coding-rule.md).
+`libtrpc/` is no longer used by any component; it stays in the repository but
+is not built, tested or linted by the pipeline.
 
 ---
 
@@ -19,53 +27,67 @@ This document describes the development workflow, testing, static analysis, and 
 5. [Static Analysis](#static-analysis)
 6. [Testing](#testing)
 7. [Documentation](#documentation)
+8. [Rust Code](#rust-code)
 
 ---
 
 ## Development Workflow
 
 1. Fork the repository and clone your fork.
-2. Create a new branch for your feature or bugfix.
-3. Make your changes, following the [coding rules](../contribution/coding-rule.md).
-4. Run static analysis and tests locally.
-5. Push your branch and open a Pull Request (PR) against the `development_0.5` branch (not main).
-6. Request a review and address any feedback.
-7. Once the milestone is reached, changes from `development_0.5` will be merged to `main`.
+2. Sync your fork with `develop_1.0` before starting, so that your branch runs
+   the current CI pipeline.
+3. Create a topic branch for your feature or bugfix.
+4. Make your changes, following the [coding rules](../contribution/coding-rule.md).
+5. Run the build, tests and static analysis locally (see
+   [Running the C/C++ checks locally](#running-the-cc-checks-locally)).
+6. Push your branch and open a Pull Request (PR) against the `develop_1.0`
+   branch (not `main`).
+7. Request a review and address any feedback.
+8. Release-qualified changes are promoted from `develop_1.0` to `main` through
+   a reviewed release PR.
 
 ---
 
 ## Branching Strategy
 
-- **main**: Stable, production-ready code.
-- **development_0.5**: All ongoing development until June 2026. All developers should use this branch for features and bugfixes.
-- **feature/xxx**: New features (branch from development_0.5).
-- **bugfix/xxx**: Bug fixes (branch from development_0.5).
-- **hotfix/xxx**: Urgent fixes (branch from main).
+- **main**: Stable, release-qualified code.
+- **develop_1.0**: Default branch for ongoing development and integration.
+  All developers branch from it and open PRs against it.
+- **Topic branches**: Short-lived, one per independent change, named
+  `<type>/<issue-number>-<short-description>` (types: `feat`, `fix`,
+  `refactor`, `docs`, `test`, `chore`). Delete them after merging.
 
 ---
 
 ## Pull Requests & Code Review
 
 - All changes must go through a Pull Request (PR).
-- PRs must be made against the `development_0.5` branch, not `main`.
-- PRs should be linked to an issue or feature request when possible.
-- Ensure your code passes all checks (formatting, lint, tests).
+- PRs must be made against the `develop_1.0` branch, not `main`.
+- Link the PR to an issue (`Closes #<issue-number>`).
+- Ensure your code passes all CI checks (build, unit tests, formatting, lint).
+  A failing build or dependency blocks the merge.
 - At least one reviewer must approve before merging.
-- Use clear commit messages and PR descriptions.
+- Use clear commit messages and describe the validation performed in the PR
+  description.
 
 ---
 
 ## Continuous Integration
 
-The project uses CI (e.g., GitHub Actions) to automatically run static analysis, tests, and build checks on every PR and push to main branches.
+The project uses GitHub Actions to build, test and analyze the code on every PR
+and on every push to `develop_1.0` and `main`.
 
-Typical CI checks include:
-- rustfmt (formatting)
-- clippy (lint)
-- cargo test (unit/integration tests)
-- cargo audit (security)
-- cargo deny (license/dependency checks)
-- cargo tarpaulin (coverage, optional)
+The CI checks are:
+
+- build of `timpani-o`, `sample-apps` and `examples/someip` (amd64 and arm64)
+- unit tests (GoogleTest, run through CTest)
+- AddressSanitizer / UndefinedBehaviorSanitizer test run
+- code coverage report (gcovr / lcov)
+- clang-format (formatting, changed lines only)
+- cppcheck (static analysis)
+- markdownlint (documentation, report only)
+- actionlint (workflow files)
+- Python byte-compile, shell syntax check, YAML parse and pytest for `scripts/`
 
 ### CI pipeline layout
 
@@ -76,10 +98,14 @@ run (`workflow_dispatch`) runs everything.
 | Changed path | Workflow | What it does |
 |:--|:--|:--|
 | `timpani-o/` | `run-timpani-o-ci.yml` | build + `ctest` (amd64, arm64), ASan/UBSan, gcovr coverage, image build check |
-| `libtrpc/`, `sample-apps/` | `run-native-libs-ci.yml` | CMake build (amd64, arm64) |
+| `sample-apps/`, `examples/` | `run-native-libs-ci.yml` | CMake build of `sample-apps` and `examples/someip` (amd64, arm64) |
 | any C/C++ | `run-cpp-lint.yml` | clang-format (changed lines only), cppcheck |
+| `scripts/**` | `run-python-ci.yml` | `compileall` of the Python scripts, `bash -n` of the shell scripts, YAML parse, pytest (`scripts/tests`) |
 | `**/*.md` | `run-doc.yml` | markdownlint (report only, uploaded as an artifact) |
 | `.github/workflows/` | `run-validate.yml` | actionlint (syntax, job graph, expressions, action inputs, shellcheck) |
+
+`timpani-n` is not part of the pipeline yet; build and test it locally as
+described in `timpani-n/README.md` until it is added.
 
 The final `CI Complete Summary` job fails if any triggered job failed or was
 cancelled, or if change detection itself failed. Configure it as the required
@@ -99,9 +125,9 @@ docker run --rm -v "$PWD":/repo -w /repo rhysd/actionlint:1.7.12
 
 | Folder | Content |
 |:--|:--|
-| `scripts/rust/` | Rust helper scripts (`installdeps.sh`, `buildNparse.sh`, `testNparse.sh`, `clippy_check.sh`, `fmt_check.sh`, `deny_check.sh`, `test_coverage.sh`, `license_check.sh`). Not run in CI (the Rust CI workflow is disabled). Run them from the repository root. |
-| `scripts/cpp/` | C/C++ CI scripts used by the timpani-o, native libs, lint and package workflows |
-| `scripts/` | Development helpers that are not part of CI (`mock_pullpiri*`, `verify_pipeline.sh`, ...) |
+| `scripts/cpp/` | C/C++ CI scripts used by the timpani-o, native components, lint and package workflows |
+| `scripts/rust/` | Rust helper scripts, retained for the Rust code (see [Rust Code](#rust-code)). Not run in CI. |
+| `scripts/` (rest) | Python (`mock_pullpiri*.py`, generated protobuf stubs, `tests/`), shell (`*.sh`) and YAML files. Checked by `run-python-ci.yml`. |
 
 ### Running the C/C++ checks locally
 
@@ -110,11 +136,20 @@ locally (Ubuntu 22.04 or newer):
 
 ```bash
 scripts/cpp/installdeps.sh timpani-o lint   # groups: timpani-o, libs, lint, all
-scripts/cpp/build.sh timpani-o              # also: libtrpc, sample-apps
+scripts/cpp/build.sh timpani-o              # also: sample-apps, examples-someip
 scripts/cpp/test.sh timpani-o               # ctest + JUnit XML in dist/tests
 scripts/cpp/coverage.sh                     # gcovr reports in dist/coverage/timpani-o
 BASE_REF=origin/develop_1.0 scripts/cpp/fmt_check.sh
 scripts/cpp/static_check.sh                 # cppcheck
+```
+
+The `scripts/` checks (Python, shell, YAML) run the same way locally:
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -r scripts/requirements.txt
+.venv/bin/python -m compileall -q scripts
+find scripts -name '*.sh' -not -path 'scripts/rust/*' -exec bash -n {} \;
+.venv/bin/python -m pytest scripts/tests -v
 ```
 
 Useful environment variables: `BUILD_TYPE`, `SANITIZE=address,undefined`,
@@ -134,163 +169,76 @@ file (CalVer, see `doc/VERSIONING.md`).
 | `dev*` (e.g. `dev-2026.08.0-1`) | `dev-release.yml` | fast pre-release, no CI gates |
 
 ```bash
-# release (VERSION must be 2026.08.0 and CHANGELOG.md must have "## [2026.08.0]")
 git tag v2026.08.0
 git push origin v2026.08.0
 ```
 
 `release.yml` steps:
 
-1. `verify-version`: the tag must equal `v` plus the content of `VERSION`, and
-   `CHANGELOG.md` must contain a `## [<VERSION>]` section.
-2. CI gates: Rust CI, timpani-o CI, native libs CI, C/C++ lint,
-   docs lint and workflow YAML validation.
-3. `package` (`run-package.yml`, `scripts/cpp/package.sh`): release build of
+1. CI gates: timpani-o CI, native components CI, C/C++ lint, scripts (Python)
+   CI, docs lint and workflow YAML validation.
+2. `package` (`run-package.yml`, `scripts/cpp/package.sh`): release build of
    timpani-o for amd64 and arm64 as
-   `timpani-o-<VERSION>-linux-<arch>.tar.gz` plus SHA-256 files.
-4. `publish-release`: only after every gate passed, uploads the packages,
+   `timpani-o-<VERSION>-linux-<arch>.tar.gz` plus SHA-256 files. It runs in
+   parallel with the gates, but its output is only published if every gate
+   passed.
+3. `publish-release`: only after every gate passed, uploads the packages,
    `SHA256SUMS-timpani`, CI reports, timpani-o coverage report,
    `CHANGELOG.md`, documentation archive and the Eclipse QuEVee quality
    manifest to the GitHub Release.
-5. `build-and-push-container` (`build-container.yml`): multi-arch
+4. `build-and-push-container` (`build-container.yml`): multi-arch
    (`linux/amd64`, `linux/arm64`) timpani-o image from `timpani-o/Dockerfile`,
-   pushed to `ghcr.io/<owner>/timpani26/timpani-o` with the tag name and
-   `latest`.
+   pushed to `ghcr.io/<owner>/timpani26/timpani-o` with the branch, tag and
+   commit SHA tags, plus `latest` for `v*` tags.
 
 `dev-release.yml` only runs `package`, publishes the packages and checksums as
-a GitHub pre-release and pushes the container image tagged with the tag name
-and `dev-latest`.
+a GitHub pre-release and pushes the container image tagged with `dev-latest`.
+
+`timpani-n` packaging is not enabled yet: `scripts/cpp/installdeps.sh` and
+`scripts/cpp/build.sh` do not support it.
 
 ---
 
-## Static analysis
+## Static Analysis
 
-### [rustfmt](https://github.com/rust-lang/rustfmt)
+### [clang-format](https://clang.llvm.org/docs/ClangFormat.html)
 
-Rustfmt formats Rust code according to the official rust style guide.
-It enforces consistency across codebases and making code easier to read and review.
-
-#### Using rustfmt
-
-Step 1: Install Rustfmt.
-
-```bash
-rustup component add rustfmt
-```
-
-Step 2: Format Your Code: Recursively formats all `.rs` files in the project.
+Formatting follows the repository `.clang-format`. The CI gate
+(`scripts/cpp/fmt_check.sh`) only checks the lines you changed relative to the
+base branch, so untouched code is not flagged. `timpani-o`, `sample-apps` and
+`examples` are checked; `libbpf` follows the kernel style (see
+`.editorconfig`) and is excluded.
 
 ```bash
-# in src directory
-make fmt
+scripts/cpp/installdeps.sh lint
+# check only your changed lines
+BASE_REF=origin/develop_1.0 scripts/cpp/fmt_check.sh
+# apply formatting to your changed lines
+git clang-format --extensions c,cpp,h,hpp origin/develop_1.0
 ```
 
-### [clippy](https://doc.rust-lang.org/nightly/clippy/)
+Without `BASE_REF` the whole tree is scanned and reported, and the script only
+fails when `FMT_STRICT=1`.
 
-Clippy is a collection of lints to catch common mistakes and improve Rust code.
-It analyzes source code and provides suggestions for idiomatic Rust practices
-to performance improvements and potential bugs.
+### [cppcheck](https://cppcheck.sourceforge.io/)
 
-#### Using clippy
-
-Step 1: Install Clippy.
+`scripts/cpp/static_check.sh` analyzes `timpani-o/src`, `sample-apps/src` and
+`examples/someip` with `--enable=warning,performance,portability` and the
+C++17 standard. The gate fails on findings of severity `error` only; warnings
+are listed in the report. Set `CPPCHECK_STRICT=1` to fail on any finding.
 
 ```bash
-rustup component add clippy
+scripts/cpp/static_check.sh
+# reports: dist/reports/cppcheck/cppcheck_summary.md, cppcheck_findings.txt
 ```
 
-Step 2: Run Clippy: Runs the linter on your project.
-It reports warnings and suggestions for your code.
+### Workflow and documentation lint
 
-```bash
-# in src directory
-make clippy
-```
-
-*Optional*: Automatically fix warnings: Applies safe automatic fixes to clippy warnings.
-
-```bash
-# directory located `Cargo.toml` like `src/server/apiserver`
-cargo clippy --fix
-```
-
-### [cargo audit](https://crates.io/crates/cargo-audit) - Security vulnerability scanner
-
-Cargo Audit scans your `Cargo.lock` file for crates with known security
-vulnerabilities using the RustSec Advisory Database.
-It helps you ensure your dependencies are secure.
-
-#### Using cargo-audit
-
-Step 1: Install Cargo Audit.
-
-```bash
-cargo install cargo-audit
-```
-
-Step 2: Run: Scans the dependency tree for known vulnerabilities and outdated crates.
-
-```bash
-# directory located `Cargo.lock` like `src/server`, `src/player`, `src/agent`
-cargo audit
-```
-
-### [cargo deny](https://crates.io/crates/cargo-deny) - Dependency & License checker
-
-Cargo Deny checks for issues including:It’s used to enforce policies for project dependencies.
-
-- Duplicate crates
-- Insecure or unwanted licenses
-- Vulnerabilities
-- Unmaintained crates
-
-#### Using cargo-deny
-
-Step 1: Install Cargo Deny
-
-```bash
-cargo install cargo-deny
-```
-
-Step 2: Initialize Configuration (for New components only) -
-Creates a default deny.toml file where you can configure license policies, bans and exceptions.
-
-```bash
-# directory located `Cargo.toml` like `src/server/apiserver`
-# almost all crates already done.
-cargo deny init
-```
-
-Step 3: Run Check -
-Analyzes dependency metadata and reports issues related to licenses, advisories and duplicates.
-
-```bash
-# directory located `Cargo.toml` like `src/server/apiserver`
-cargo deny check
-```
-
-### [cargo udeps](https://crates.io/crates/cargo-udeps) - Unused Dependency Detector
-
-Cargo Udeps identifies unused dependencies in your `Cargo.toml` Keeping unused dependencies can bloat the project and expose unnecessary vulnerabilities."For this requires Nightly Rust to run".
-
-*Caution* : rustc 1.86.0 or above is required. (on July 18th, 2025)
-
-#### Using cargo-udeps
-
-Step 1: Install Cargo Udeps
-
-```bash
-cargo install cargo-udeps
-rustup install nightly
-```
-
-Step 2: Nightly run -
-This runs the unused dependency checker and lists packages not being used.
-
-```bash
-cargo +nightly udeps
-```
-
+- **actionlint** validates every workflow file (see
+  [CI pipeline layout](#ci-pipeline-layout)).
+- **markdownlint** runs on all `*.md` files. It is report only for now,
+  because existing documents contain findings; the report is uploaded as an
+  artifact.
 
 ---
 
@@ -298,52 +246,70 @@ cargo +nightly udeps
 
 ### Unit Tests
 
-Unit tests can be executed using the following command:
+Unit tests use [GoogleTest](https://github.com/google/googletest) and are run
+through CTest. The `timpani-o` tests are in `timpani-o/tests/`.
 
 ```bash
-# In any directory containing `Cargo.toml`
-cargo test
+scripts/cpp/installdeps.sh timpani-o
+scripts/cpp/build.sh timpani-o
+scripts/cpp/test.sh timpani-o     # JUnit XML in dist/tests, summary in dist/reports/test
 ```
+
+To run the tests with sanitizers, as the CI does:
+
+```bash
+SANITIZE=address,undefined BUILD_DIR=dist/build/timpani-o-san \
+  scripts/cpp/build.sh timpani-o
+BUILD_DIR=dist/build/timpani-o-san scripts/cpp/test.sh timpani-o
+```
+
+Add or update focused tests for every new behavior.
 
 ### Integration Tests
 
-Integration tests should be placed in the `tests/` directory of each crate. For more information, refer to the [Rust documentation](https://doc.rust-lang.org/rust-by-example/testing/integration_testing.html).
-
+**TBD.** The integration test procedure and its CI job are not defined yet.
+This section is kept as a placeholder for them and will be filled in once the
+approach is agreed.
 
 ### Code Coverage
 
-Use [cargo-tarpaulin](https://crates.io/crates/cargo-tarpaulin) to measure test coverage (see above for usage).
+Coverage is measured with [gcovr](https://gcovr.com/) (lcov-compatible
+output). `scripts/cpp/coverage.sh` builds `timpani-o` with coverage
+instrumentation, runs the unit tests and writes HTML, Cobertura XML, LCOV and a
+Markdown summary to `dist/coverage/timpani-o`. Only product code under
+`timpani-o/src/` is measured.
 
-**Required:** Code coverage must be at least 80% for a PR to be accepted.
+```bash
+scripts/cpp/installdeps.sh timpani-o lint
+scripts/cpp/coverage.sh
+COVERAGE_MIN_LINES=70 scripts/cpp/coverage.sh   # fail below 70 % line coverage
+```
+
+The CI currently reports coverage but does not enforce a minimum:
+`COVERAGE_MIN_LINES` defaults to `0`. A minimum will be set once a baseline is
+agreed.
 
 ---
 
 ## Documentation
 
-- All public functions, structs, and modules should have Rust doc comments (`///`).
-- Each crate should have a `README.md` describing its purpose, usage, and examples.
-- Update the main project documentation as needed when adding new features or modules.
-- Use `cargo doc --open` to build and preview documentation locally.
+- Document public interfaces and non-obvious behavior with comments, following
+  the [coding rules](../contribution/coding-rule.md).
+- Each component has a `README.md` describing its purpose, build and usage.
+  Update it when behavior or usage changes.
+- Architecture changes belong in `doc/architecture/`; design decisions are
+  recorded as DDRs in `doc/design/`.
+- Update the project documentation when adding new features or modules.
 
 ---
 
-## [cargo tarpaulin](https://crates.io/crates/cargo-tarpaulin) - Code coverage
+## Rust Code
 
-cargo-tarpaulin is a code coverage tool specifically designed for Rust projects.
-It works by instrumenting the Rust code, running the tests,and
-generating a detailed report that shows which lines of code were covered during testing.
-It supports a variety of Rust test strategies, including unit tests and integration tests.
+The Rust implementation (`timpani_rust/`) and its helper scripts
+(`scripts/rust/`) are kept in the repository for backward compatibility with
+the related folders, but Rust is not in scope for the
+`develop_1.0` pipeline. No workflow calls the Rust scripts, so none of the Rust tools (rustfmt, clippy, cargo audit,
+cargo deny, cargo tarpaulin) is required to contribute to the C/C++ components.
 
-### Install and run
-
-To use cargo-tarpaulin you need to install it on your system.
-This can be done easily via cargo:
-
-```bash
-cargo install cargo-tarpaulin
-
-#Once installed, you can run the tool in your project by using the following command:
-# in any directories include `Cargo.toml`
-cargo tarpaulin
-```
-
+If Rust development is resumed, see `timpani_rust/README.md` and the scripts in
+`scripts/rust/`, and re-enable a Rust CI workflow in the dispatcher.
